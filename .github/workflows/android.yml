@@ -14,7 +14,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: true
-          fetch-depth: 25
+          fetch-depth: 50
 
       - name: Get LTW
         uses: dawidd6/action-download-artifact@v6
@@ -44,6 +44,21 @@ jobs:
         run: |
           import glob, os, re, subprocess
 
+          # 0. Auto-Restore ANY broken .java file from Git history
+          revs = subprocess.check_output(["git", "rev-list", "HEAD"], text=True).splitlines()
+          for root, _, files in os.walk("app_mojo/src/main/java"):
+              for fn in files:
+                  if fn.endswith(".java"):
+                      fp = os.path.join(root, fn)
+                      t = open(fp, encoding="utf-8", errors="ignore").read()
+                      if "Build Ansh Client" in t or "import glob" in t or "gradle :app_mojo" in t:
+                          for rev in revs:
+                              r = subprocess.run(["git", "show", f"{rev}:{fp}"], capture_output=True, text=True, encoding="utf-8", errors="ignore")
+                              if r.returncode == 0 and "import glob" not in r.stdout and "Build Ansh Client" not in r.stdout and "package " in r.stdout:
+                                  open(fp, "w", encoding="utf-8").write(r.stdout)
+                                  print("Auto-restored clean file:", fp)
+                                  break
+
           # 1. Package ID & Version
           p = "app_mojo/build.gradle"
           t = open(p, encoding="utf-8").read()
@@ -69,17 +84,9 @@ jobs:
                       if u != t:
                           open(fp, "w", encoding="utf-8").write(u)
 
-          # 4. Auto-Restore & Upgrade 2-Finger Scroll
+          # 4. Upgrade 2-Finger Chat & Menu Scroll
           gui_p = "app_mojo/src/main/java/git/artdeell/mojo/game/InGUIEventProcessor.java"
-          gui = open(gui_p, encoding="utf-8", errors="ignore").read()
-          if "public class InGUIEventProcessor" not in gui:
-              revs = subprocess.check_output(["git", "rev-list", "HEAD"], text=True).splitlines()
-              for rev in revs:
-                  r = subprocess.run(["git", "show", f"{rev}:{gui_p}"], capture_output=True, text=True)
-                  if r.returncode == 0 and "public class InGUIEventProcessor" in r.stdout:
-                      gui = r.stdout
-                      print("Restored clean InGUIEventProcessor.java from", rev)
-                      break
+          gui = open(gui_p, encoding="utf-8").read()
           gui = gui.replace("Tools.dpToPx(6)", "Tools.dpToPx(4)")
           gui = gui.replace("if(pointerCount == 1 || LauncherPreferences.PREF_DISABLE_GESTURES) {", "if(pointerCount == 1) {")
           gui = gui.replace("} else mScroller.performScroll(mTracker.getMotionVector());", "} else { if(mIsMouseDown) disableMouse(); mScroller.performScroll(mTracker.getMotionVector()); }")
@@ -133,3 +140,4 @@ jobs:
         with:
           name: Ansh-Client-Launcher-v3-APK
           path: out/Ansh-Client-Launcher-v3.apk
+          
