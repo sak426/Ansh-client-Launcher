@@ -1,4 +1,4 @@
-name: Build Ansh Client APK
+name: Build Ansh Client Launcher APK
 
 on:
   push:
@@ -38,7 +38,7 @@ jobs:
           name: mesa-aar
           path: app_mojo/libs
 
-      - name: Apply Ansh Client Phase 1 Auto-Setup
+      - name: Apply Ansh Client Launcher Auto-Setup
         run: |
           python3 - << 'EOF'
           import glob, re
@@ -48,64 +48,13 @@ jobs:
           with open(gradle_path, "r", encoding="utf-8") as f:
               g = f.read()
           g = g.replace("git.artdeell.mjlaunch", "com.ansh.client")
-          g = g.replace("justicia-", "AnshClient-")
+          g = g.replace("justicia-", "AnshClientLauncher-")
           with open(gradle_path, "w", encoding="utf-8") as f:
               f.write(g)
           print("Updated app_mojo/build.gradle")
 
-          # 2. App ka naam sabhi languages mein Ansh Client set karo
+          # 2. App ka naam sabhi languages mein Ansh Client Launcher set karo
           for path in glob.glob("app_mojo/src/main/res/values*/strings.xml"):
               with open(path, "r", encoding="utf-8") as f:
                   content = f.read()
-              new_content = re.sub(
-                  r'(<string\s+name="app_name"[^>]*>)[^<]*(</string>)',
-                  r'\1Ansh Client\2',
-                  content
-              )
-              new_content = re.sub(
-                  r'(<string\s+name="app_short_name"[^>]*>)[^<]*(</string>)',
-                  r'\1Ansh Client\2',
-                  new_content
-              )
-              if new_content != content:
-                  with open(path, "w", encoding="utf-8") as f:
-                      f.write(new_content)
-                  print("Updated app_name in:", path)
-
-          # 3. Force English default ON set karo
-          for path in glob.glob("app_mojo/src/main/res/xml/*.xml"):
-              with open(path, "r", encoding="utf-8") as f:
-                  content = f.read()
-              new_content = re.sub(
-                  r'(android:key="force_english"[^>]*?android:defaultValue=")false(")',
-                  r'\1true\2',
-                  content,
-                  flags=re.DOTALL
-              )
-              if new_content != content:
-                  with open(path, "w", encoding="utf-8") as f:
-                      f.write(new_content)
-                  print("Enabled Force English in:", path)
-          EOF
-
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.14.5"
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '17'
-
-      - name: Build Ansh Client Full APK
-        run: |
-          mkdir -p out
-          gradle :app_mojo:assembleFullDebug
-          mv app_mojo/build/outputs/apk/full/debug/app_mojo-full-debug.apk out/Ansh-Client-v1.apk
-
-      - name: Upload Ansh Client APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: Ansh-Client-Phase1-APK
-          path: out/Ansh-Client-v1.apk
+              new_content
