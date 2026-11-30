@@ -14,6 +14,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: true
+          fetch-depth: 25
 
       - name: Get LTW
         uses: dawidd6/action-download-artifact@v6
@@ -38,31 +39,97 @@ jobs:
           name: mesa-aar
           path: app_mojo/libs
 
-      - name: Apply Ansh Client Launcher Full Setup & Auto-Fix
+      - name: Apply Ansh Client Launcher Setup
         shell: python3 {0}
         run: |
-          import glob, os, re
+          import glob, os, re, subprocess
 
-          # 1. Package ID aur Version Name
-          gradle_path = "app_mojo/build.gradle"
-          with open(gradle_path, "r", encoding="utf-8") as f:
-              g = f.read()
-          g = g.replace("git.artdeell.mjlaunch", "com.ansh.client")
-          g = g.replace("justicia-", "AnshClientLauncher-")
-          with open(gradle_path, "w", encoding="utf-8") as f:
-              f.write(g)
-          print("Updated app_mojo/build.gradle")
+          # 1. Package ID & Version
+          p = "app_mojo/build.gradle"
+          t = open(p, encoding="utf-8").read()
+          t = t.replace("git.artdeell.mjlaunch", "com.ansh.client").replace("justicia-", "AnshClientLauncher-")
+          open(p, "w", encoding="utf-8").write(t)
 
-          # 2. App Name: Ansh Client Launcher
-          for path in glob.glob("app_mojo/src/main/res/values*/strings.xml"):
-              with open(path, "r", encoding="utf-8") as f:
-                  text = f.read()
-              updated = re.sub(r'(<string\s+name="app_name"[^>]*>)[^<]*(</string>)', r'\1Ansh Client Launcher\2', text)
-              updated = re.sub(r'(<string\s+name="app_short_name"[^>]*>)[^<]*(</string>)', r'\1Ansh Client Launcher\2', updated)
-              if updated != text:
-                  with open(path, "w", encoding="utf-8") as f:
-                      f.write(updated)
+          # 2. App Name
+          for p in glob.glob("app_mojo/src/main/res/values*/strings.xml"):
+              t = open(p, encoding="utf-8").read()
+              u = re.sub(r'(<string\s+name="app_(?:short_)?name"[^>]*>)[^<]*(</string>)', r'\1Ansh Client Launcher\2', t)
+              if u != t:
+                  open(p, "w", encoding="utf-8").write(u)
 
-          # 3. Custom Discord Server Link
-          discord_url = "
-          
+          # 3. Discord Link
+          discord_url = "https://" + "discord.gg/xgHjk5h2aq"
+          pat = re.compile(r'https?://(?:discord\.gg|discord\.com/invite|dsc\.gg)/[A-Za-z0-9_-]+')
+          for root, _, files in os.walk("app_mojo/src/main"):
+              for fn in files:
+                  if fn.endswith((".xml", ".java")):
+                      fp = os.path.join(root, fn)
+                      t = open(fp, encoding="utf-8", errors="ignore").read()
+                      u = pat.sub(discord_url, t)
+                      if u != t:
+                          open(fp, "w", encoding="utf-8").write(u)
+
+          # 4. Auto-Restore & Upgrade 2-Finger Scroll
+          gui_p = "app_mojo/src/main/java/git/artdeell/mojo/game/InGUIEventProcessor.java"
+          gui = open(gui_p, encoding="utf-8", errors="ignore").read()
+          if "public class InGUIEventProcessor" not in gui:
+              revs = subprocess.check_output(["git", "rev-list", "HEAD"], text=True).splitlines()
+              for rev in revs:
+                  r = subprocess.run(["git", "show", f"{rev}:{gui_p}"], capture_output=True, text=True)
+                  if r.returncode == 0 and "public class InGUIEventProcessor" in r.stdout:
+                      gui = r.stdout
+                      print("Restored clean InGUIEventProcessor.java from", rev)
+                      break
+          gui = gui.replace("Tools.dpToPx(6)", "Tools.dpToPx(4)")
+          gui = gui.replace("if(pointerCount == 1 || LauncherPreferences.PREF_DISABLE_GESTURES) {", "if(pointerCount == 1) {")
+          gui = gui.replace("} else mScroller.performScroll(mTracker.getMotionVector());", "} else { if(mIsMouseDown) disableMouse(); mScroller.performScroll(mTracker.getMotionVector()); }")
+          open(gui_p, "w", encoding="utf-8").write(gui)
+
+          # 5. FPS, RAM & Display Defaults
+          pref_p = "app_mojo/src/main/java/git/artdeell/mojo/prefs/LauncherPreferences.java"
+          pref = open(pref_p, encoding="utf-8").read()
+          flags = "-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=50 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC"
+          for old, new in [
+              ('getBoolean("force_english", false)', 'getBoolean("force_english", true)'),
+              ('getBoolean("ignoreNotch", false)', 'getBoolean("ignoreNotch", true)'),
+              ('getBoolean("bigCoreAffinity", false)', 'getBoolean("bigCoreAffinity", true)'),
+              ('getBoolean("force_vsync", isDevicePowerful)', 'getBoolean("force_vsync", false)'),
+              ('getBoolean("sustainedPerformance", isDevicePowerful)', 'getBoolean("sustainedPerformance", false)'),
+              ('getString("javaArgs", "")', 'getString("javaArgs", "' + flags + '")'),
+              ('return 2048; //Default RAM allocation for 64 bits', 'if (deviceRam < 8192) return 2048;\n        return 3072;'),
+          ]:
+              pref = pref.replace(old, new)
+          open(pref_p, "w", encoding="utf-8").write(pref)
+
+          for p in glob.glob("app_mojo/src/main/res/xml/*.xml"):
+              t = open(p, encoding="utf-8").read()
+              u = t
+              for k in ["force_english", "ignoreNotch", "bigCoreAffinity"]:
+                  u = re.sub(r'(android:key="' + k + r'"[^>]*?android:defaultValue=")false(")', r'\1true\2', u, flags=re.DOTALL)
+              for k in ["force_vsync", "sustainedPerformance"]:
+                  u = re.sub(r'(android:key="' + k + r'"[^>]*?android:defaultValue=")true(")', r'\1false\2', u, flags=re.DOTALL)
+              if u != t:
+                  open(p, "w", encoding="utf-8").write(u)
+          print("Ansh Client Launcher setup complete!")
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.5"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Build Ansh Client Launcher Full APK
+        run: |
+          mkdir -p out
+          gradle :app_mojo:assembleFullDebug
+          mv app_mojo/build/outputs/apk/full/debug/app_mojo-full-debug.apk out/Ansh-Client-Launcher-v3.apk
+
+      - name: Upload Ansh Client Launcher APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ansh-Client-Launcher-v3-APK
+          path: out/Ansh-Client-Launcher-v3.apk
