@@ -42,11 +42,11 @@ jobs:
       - name: Install Pillow for Logo
         run: python3 -m pip install -q pillow
 
-      - name: Apply Ansh Client Launcher v6 Setup
+      - name: Apply Ansh Client Launcher v9 Setup
         shell: python3 {0}
         run: |
           import glob, os, re, subprocess
-          from PIL import Image
+          from PIL import Image, ImageDraw
 
           # 0. Auto-Restore ANY broken .java file from Git history
           revs = subprocess.check_output(["git", "rev-list", "HEAD"], text=True).splitlines()
@@ -74,7 +74,7 @@ jobs:
               if u != t:
                   open(p, "w", encoding="utf-8").write(u)
 
-          # 2. Discord Link
+          # 2. Discord Link + Remove WIKI & Make DISCORD Full-Width / Long
           discord_url = "https://" + "discord.gg/xgHjk5h2aq"
           pat = re.compile(r'https?://(?:discord\.gg|discord\.com/invite|dsc\.gg)/[A-Za-z0-9_-]+')
           for root, _, files in os.walk("app_mojo/src/main"):
@@ -83,6 +83,15 @@ jobs:
                       fp = os.path.join(root, fn)
                       t = open(fp, encoding="utf-8", errors="ignore").read()
                       u = pat.sub(discord_url, t)
+                      if fn.endswith(".xml") and ("WIKI" in u.upper() or "DISCORD" in u.upper()):
+                          u = re.sub(r'<([A-Za-z0-9_.:-]+View|Button|LinearLayout|RelativeLayout|FrameLayout)[^>]*?(?:android:text="[^"]*wiki[^"]*"|android:id="@\+id/[^"]*wiki[^"]*")[^>]*>.*?</\1>', '', u, flags=re.DOTALL | re.IGNORECASE)
+                          u = re.sub(r'<([A-Za-z0-9_.:-]+View|Button|LinearLayout|RelativeLayout|FrameLayout)[^>]*?(?:android:text="[^"]*wiki[^"]*"|android:id="@\+id/[^"]*wiki[^"]*")[^>]*/\s*>', '', u, flags=re.DOTALL | re.IGNORECASE)
+                          def expand_discord(m):
+                              tag = m.group(0)
+                              tag = re.sub(r'android:layout_width="[^"]*"', 'android:layout_width="match_parent"', tag)
+                              tag = re.sub(r'android:layout_weight="[^"]*"', 'android:layout_weight="1"', tag)
+                              return tag
+                          u = re.sub(r'<[^>]*?(?:android:text="[^"]*discord[^"]*"|android:id="@\+id/[^"]*discord[^"]*")[^>]*/?>', expand_discord, u, flags=re.IGNORECASE)
                       if u != t:
                           open(fp, "w", encoding="utf-8").write(u)
 
@@ -94,7 +103,7 @@ jobs:
           gui = gui.replace("} else mScroller.performScroll(mTracker.getMotionVector());", "} else { if(mIsMouseDown) disableMouse(); mScroller.performScroll(mTracker.getMotionVector()); }")
           open(gui_p, "w", encoding="utf-8").write(gui)
 
-          # 4. FPS, RAM & Display Defaults
+          # 4. Auto Mobile RAM & Performance Defaults
           pref_p = "app_mojo/src/main/java/git/artdeell/mojo/prefs/LauncherPreferences.java"
           pref = open(pref_p, encoding="utf-8").read()
           flags = "-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=50 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC"
@@ -105,7 +114,7 @@ jobs:
               ('getBoolean("force_vsync", isDevicePowerful)', 'getBoolean("force_vsync", false)'),
               ('getBoolean("sustainedPerformance", isDevicePowerful)', 'getBoolean("sustainedPerformance", false)'),
               ('getString("javaArgs", "")', 'getString("javaArgs", "' + flags + '")'),
-              ('return 2048; //Default RAM allocation for 64 bits', 'if (deviceRam < 8192) return 2048;\n        return 3072;'),
+              ('return 2048; //Default RAM allocation for 64 bits', 'if (deviceRam < 4096) return 1536;\n        if (deviceRam < 8192) return 2560;\n        return 4096;'),
           ]:
               pref = pref.replace(old, new)
           open(pref_p, "w", encoding="utf-8").write(pref)
@@ -120,11 +129,44 @@ jobs:
               if u != t:
                   open(p, "w", encoding="utf-8").write(u)
 
-          # 5. Auto Custom App Logo
-          imgs = [f for f in sorted(os.listdir(".")) if os.path.isfile(f) and f.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))]
-          if imgs:
-              resamp = getattr(Image, "Resampling", Image).LANCZOS
-              src = Image.open(imgs[0]).convert("RGBA")
+          # 5. Deep Logo Search Across Repo + Category Thumbnails
+          resamp = getattr(Image, "Resampling", Image).LANCZOS
+          os.makedirs("app_mojo/src/main/res/drawable-nodpi", exist_ok=True)
+          os.makedirs("app_mojo/src/main/res/drawable", exist_ok=True)
+
+          def make_thumb(name, bg_hex, fg_hex, kind):
+              im = Image.new("RGBA", (96, 96), bg_hex)
+              d = ImageDraw.Draw(im)
+              d.rounded_rectangle([6, 6, 90, 90], radius=18, outline=fg_hex, width=4)
+              if kind == "mod":
+                  d.rectangle([28, 28, 68, 68], fill=fg_hex)
+                  d.rectangle([38, 38, 58, 58], fill=bg_hex)
+              elif kind == "pack":
+                  d.rectangle([24, 34, 60, 70], fill=fg_hex)
+                  d.rectangle([34, 24, 70, 60], outline=fg_hex, width=4)
+              else:
+                  d.ellipse([24, 24, 72, 72], outline=fg_hex, width=5)
+                  d.ellipse([38, 38, 58, 58], fill=fg_hex)
+              im.save(f"app_mojo/src/main/res/drawable-nodpi/{name}.png")
+
+          make_thumb("ansh_thumb_mod", "#141418", "#EAB308", "mod")
+          make_thumb("ansh_thumb_pack", "#141418", "#38BDF8", "pack")
+          make_thumb("ansh_thumb_shader", "#141418", "#F59E0B", "shader")
+
+          found_imgs = []
+          for r_dir, _, f_list in os.walk("."):
+              if "/.git" in r_dir or "/build/" in r_dir or "/out/" in r_dir or "/src/main/res/" in r_dir:
+                  continue
+              for fn in sorted(f_list):
+                  low = fn.lower()
+                  if low.endswith((".png", ".jpg", ".jpeg", ".webp")) and "thumb" not in low:
+                      found_imgs.append(os.path.join(r_dir, fn))
+
+          found_imgs.sort(key=lambda x: (0 if any(k in os.path.basename(x).lower() for k in ["logo", "ansh", "icon"]) else 1, x))
+          print("Found logo candidates:", found_imgs)
+
+          if found_imgs:
+              src = Image.open(found_imgs[0]).convert("RGBA")
               w, h = src.size
               m = min(w, h)
               src = src.crop(((w - m) // 2, (h - m) // 2, (w + m) // 2, (h + m) // 2))
@@ -138,18 +180,17 @@ jobs:
                   im = src.resize((sz, sz), resamp)
                   im.save(os.path.join(dp, "ic_launcher.png"))
                   im.save(os.path.join(dp, "ic_launcher_round.png"))
-              os.makedirs("app_mojo/src/main/res/drawable-nodpi", exist_ok=True)
               inner = src.resize((280, 280), resamp)
               fg = Image.new("RGBA", (432, 432), (0, 0, 0, 0))
               fg.paste(inner, (76, 76), inner)
               fg.save("app_mojo/src/main/res/drawable-nodpi/ansh_custom_logo.png")
-              os.makedirs("app_mojo/src/main/res/drawable", exist_ok=True)
               open("app_mojo/src/main/res/drawable/ansh_icon_bg.xml", "w", encoding="utf-8").write('<?xml version="1.0" encoding="utf-8"?>\n<shape xmlns:android="http://schemas.android.com/apk/res/android"><solid android:color="#0B0B0D"/></shape>\n')
               axml = '<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@drawable/ansh_icon_bg"/><foreground android:drawable="@drawable/ansh_custom_logo"/></adaptive-icon>\n'
               for xp in glob.glob("app_mojo/src/main/res/mipmap-anydpi*/ic_launcher*.xml"):
                   open(xp, "w", encoding="utf-8").write(axml)
 
-          # 6. Black + Yellow UI Theme
+          # 6. Full Blue-to-Yellow (#EAB308) Theme Across Colors, Drawables & Layouts
+          blue_hex_pat = re.compile(r'#(?:[0-9A-Fa-f]{2})?(?:0[0-9A-Fa-f]{5}|1[0-9A-Fa-f]{5}|2[0-9A-Fa-f]{5}|3[0-9A-Fa-f]{5}|028[0-9A-Fa-f]{3}|03[0-9A-Fa-f]{4}|2196[Ff]3|1[Ee]88[Ee]5|0[Bb]72[Bb]9|2979[Ff][Ff]|448[Aa][Ff][Ff]|00[Bb]0[Ff][Ff]|0097[Aa]7|00[Aa][Cc]2|26[Aa]69[Aa])')
           for p in glob.glob("app_mojo/src/main/res/values*/colors.xml"):
               t = open(p, encoding="utf-8").read()
               def recolor(m):
@@ -160,25 +201,34 @@ jobs:
                   alpha = val[1:3] if len(val) == 9 else ""
                   if any(x in n for x in ["primarydark", "primary_dark", "background_app", "status_bar", "window"]):
                       return f"{pre}#{alpha}0B0B0D{suf}"
-                  if "minebutton" in n or any(x in n for x in ["accent", "primary", "highlight", "active", "selected", "checked", "progress", "button", "brand", "fab"]):
+                  if "minebutton" in n or any(x in n for x in ["accent", "primary", "highlight", "active", "selected", "checked", "progress", "button", "brand", "fab", "play"]):
                       return f"{pre}#{alpha}EAB308{suf}"
                   if any(x in n for x in ["background", "surface", "bottom_bar", "overlay", "card", "menu", "nav"]):
                       return f"{pre}#{alpha}141418{suf}"
                   if any(x in n for x in ["divider", "stroke", "border"]):
                       return f"{pre}#{alpha}FFD000{suf}"
+                  if blue_hex_pat.match(val):
+                      return f"{pre}#{alpha}EAB308{suf}"
                   return m.group(0)
               u = re.sub(r'(<color\s+name="([^"]+)"[^>]*>)(#[0-9A-Fa-f]{6,8})(</color>)', recolor, t)
               if u != t:
                   open(p, "w", encoding="utf-8").write(u)
 
-          # 7. Built-in Modrinth Store (Mods + Resource Packs + Shaders)
+          for root, _, files in os.walk("app_mojo/src/main/res"):
+              for fn in files:
+                  if fn.endswith(".xml") and "colors.xml" not in fn:
+                      fp = os.path.join(root, fn)
+                      t = open(fp, encoding="utf-8", errors="ignore").read()
+                      u = blue_hex_pat.sub("#EAB308", t)
+                      if u != t:
+                          open(fp, "w", encoding="utf-8").write(u)
+
+          # 7. Native-style Mods, Resource Packs & Shaders Browser (with Thumbnail Images, no floating STORE button)
           store_java = '''package git.artdeell.mojo;
 
           import android.app.Activity;
           import android.graphics.Color;
           import android.graphics.Typeface;
-          import android.graphics.drawable.GradientDrawable;
-          import android.view.Gravity;
           import android.view.ViewGroup;
           import android.widget.*;
           import androidx.appcompat.app.AlertDialog;
@@ -187,67 +237,62 @@ jobs:
           import java.net.*;
 
           public class AnshModrinthStore {
-              public static void attachButton(Activity act) {
-                  Button btn = new Button(act);
-                  btn.setText("STORE");
-                  btn.setTextColor(Color.parseColor("#0B0B0D"));
-                  btn.setTypeface(null, Typeface.BOLD);
-                  btn.setTextSize(12);
-                  GradientDrawable bg = new GradientDrawable();
-                  bg.setColor(Color.parseColor("#EAB308"));
-                  bg.setCornerRadius(24f);
-                  btn.setBackground(bg);
-                  btn.setPadding(28, 12, 28, 12);
-                  FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                      ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START);
-                  lp.setMargins(24, 0, 0, 24);
-                  btn.setOnClickListener(v -> openStore(act));
-                  act.addContentView(btn, lp);
-              }
-
-              public static void openStore(Activity act) {
-                  final String[] cat = {"mod"};
+              public static void openCategory(Activity act, String initialType) {
+                  final String[] cat = {initialType};
                   LinearLayout root = new LinearLayout(act);
                   root.setOrientation(LinearLayout.VERTICAL);
                   root.setBackgroundColor(Color.parseColor("#0B0B0D"));
-                  root.setPadding(28, 24, 28, 24);
+                  root.setPadding(24, 20, 24, 20);
+
+                  LinearLayout hdr = new LinearLayout(act);
+                  hdr.setOrientation(LinearLayout.HORIZONTAL);
+                  ImageView hImg = new ImageView(act);
+                  hImg.setImageResource(thumbFor(initialType));
+                  LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(64, 64);
+                  ilp.setMargins(0, 0, 14, 0);
+                  hImg.setLayoutParams(ilp);
 
                   TextView title = new TextView(act);
-                  title.setText("ANSH CLIENT - MODRINTH STORE");
+                  title.setText("ANSH CLIENT - ADDONS");
                   title.setTextColor(Color.parseColor("#EAB308"));
                   title.setTypeface(null, Typeface.BOLD);
                   title.setTextSize(16);
-                  root.addView(title);
+                  hdr.addView(hImg);
+                  hdr.addView(title);
+                  root.addView(hdr);
 
                   LinearLayout tabs = new LinearLayout(act);
-                  tabs.setPadding(0, 14, 0, 14);
-                  Button bMod = makeBtn(act, "Mods", "#EAB308", "#0B0B0D");
-                  Button bPack = makeBtn(act, "Packs", "#1F1F24", "#FFFFFF");
-                  Button bShade = makeBtn(act, "Shaders", "#1F1F24", "#FFFFFF");
+                  tabs.setPadding(0, 12, 0, 12);
+                  Button bMod = makeBtn(act, "Mods", cat[0].equals("mod") ? "#EAB308" : "#1F1F24", cat[0].equals("mod") ? "#0B0B0D" : "#FFFFFF");
+                  Button bPack = makeBtn(act, "Resource Packs", cat[0].equals("resourcepack") ? "#EAB308" : "#1F1F24", cat[0].equals("resourcepack") ? "#0B0B0D" : "#FFFFFF");
+                  Button bShade = makeBtn(act, "Shaders", cat[0].equals("shader") ? "#EAB308" : "#1F1F24", cat[0].equals("shader") ? "#0B0B0D" : "#FFFFFF");
                   tabs.addView(bMod); tabs.addView(bPack); tabs.addView(bShade);
                   root.addView(tabs);
 
                   LinearLayout sRow = new LinearLayout(act);
                   EditText et = new EditText(act);
-                  et.setHint("Search mods, packs, shaders...");
+                  et.setHint("Search mods, resource packs, shaders...");
                   et.setHintTextColor(Color.GRAY);
                   et.setTextColor(Color.WHITE);
                   et.setBackgroundColor(Color.parseColor("#141418"));
                   et.setPadding(16, 12, 16, 12);
                   et.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                  Button bGo = makeBtn(act, "Go", "#EAB308", "#0B0B0D");
+                  Button bGo = makeBtn(act, "Search", "#EAB308", "#0B0B0D");
                   sRow.addView(et); sRow.addView(bGo);
                   root.addView(sRow);
 
                   ScrollView sv = new ScrollView(act);
-                  sv.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 750));
+                  sv.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 740));
                   LinearLayout list = new LinearLayout(act);
                   list.setOrientation(LinearLayout.VERTICAL);
-                  list.setPadding(0, 14, 0, 0);
+                  list.setPadding(0, 12, 0, 0);
                   sv.addView(list);
                   root.addView(sv);
 
-                  Runnable doSearch = () -> search(act, et.getText().toString().trim(), cat[0], list);
+                  Runnable doSearch = () -> {
+                      hImg.setImageResource(thumbFor(cat[0]));
+                      search(act, et.getText().toString().trim(), cat[0], list);
+                  };
                   bMod.setOnClickListener(v -> { cat[0] = "mod"; styleTab(bMod, bPack, bShade); doSearch.run(); });
                   bPack.setOnClickListener(v -> { cat[0] = "resourcepack"; styleTab(bPack, bMod, bShade); doSearch.run(); });
                   bShade.setOnClickListener(v -> { cat[0] = "shader"; styleTab(bShade, bMod, bPack); doSearch.run(); });
@@ -257,14 +302,20 @@ jobs:
                   doSearch.run();
               }
 
+              public static int thumbFor(String type) {
+                  if ("resourcepack".equals(type)) return R.drawable.ansh_thumb_pack;
+                  if ("shader".equals(type)) return R.drawable.ansh_thumb_shader;
+                  return R.drawable.ansh_thumb_mod;
+              }
+
               private static Button makeBtn(Activity act, String txt, String bgHex, String fgHex) {
                   Button b = new Button(act);
                   b.setText(txt);
                   b.setTextColor(Color.parseColor(fgHex));
                   b.setBackgroundColor(Color.parseColor(bgHex));
-                  b.setTextSize(12);
+                  b.setTextSize(11);
                   LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                  lp.setMargins(0, 0, 10, 0);
+                  lp.setMargins(0, 0, 8, 0);
                   b.setLayoutParams(lp);
                   return b;
               }
@@ -295,10 +346,16 @@ jobs:
                                       LinearLayout card = new LinearLayout(act);
                                       card.setOrientation(LinearLayout.HORIZONTAL);
                                       card.setBackgroundColor(Color.parseColor("#141418"));
-                                      card.setPadding(16, 14, 16, 14);
+                                      card.setPadding(14, 12, 14, 12);
                                       LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                                       clp.setMargins(0, 0, 0, 10);
                                       card.setLayoutParams(clp);
+
+                                      ImageView icon = new ImageView(act);
+                                      icon.setImageResource(thumbFor(type));
+                                      LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(72, 72);
+                                      icLp.setMargins(0, 0, 14, 0);
+                                      icon.setLayoutParams(icLp);
 
                                       LinearLayout info = new LinearLayout(act);
                                       info.setOrientation(LinearLayout.VERTICAL);
@@ -309,7 +366,7 @@ jobs:
 
                                       Button inst = makeBtn(act, "Install", "#EAB308", "#0B0B0D");
                                       inst.setOnClickListener(v -> install(act, pid, name, type));
-                                      card.addView(info); card.addView(inst);
+                                      card.addView(icon); card.addView(info); card.addView(inst);
                                       list.addView(card);
                                   } catch (Exception ignored) {}
                               }
@@ -358,15 +415,18 @@ jobs:
           '''
           open("app_mojo/src/main/java/git/artdeell/mojo/AnshModrinthStore.java", "w", encoding="utf-8").write(store_java)
 
-          # 8. Mandatory Login Gate + Firebase Remote Admin Panel (Admin email: no password required)
+          # 8. Full-Screen "Continue with Google" Style Login (NO PASSWORD) + Visible Admin Panel for sakharepurva83@gmail.com
           auth_java = '''package git.artdeell.mojo;
 
           import android.app.Activity;
+          import android.app.Dialog;
           import android.content.Intent;
           import android.content.SharedPreferences;
           import android.graphics.Color;
           import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
           import android.net.Uri;
+          import android.view.Gravity;
           import android.view.ViewGroup;
           import android.widget.*;
           import androidx.appcompat.app.AlertDialog;
@@ -383,95 +443,268 @@ jobs:
                   SharedPreferences sp = act.getSharedPreferences(PREF_NAME, Activity.MODE_PRIVATE);
                   String loggedEmail = sp.getString("email", "").trim().toLowerCase();
                   if (loggedEmail.isEmpty()) {
-                      showLoginDialog(act, sp);
+                      showFullScreenGoogleLogin(act, sp);
                   } else {
                       checkRemoteAdmin(act, sp, loggedEmail);
                   }
               }
 
-              private static void showLoginDialog(Activity act, SharedPreferences sp) {
+              public static boolean isCurrentUserAdmin(Activity act) {
+                  SharedPreferences sp = act.getSharedPreferences(PREF_NAME, Activity.MODE_PRIVATE);
+                  return ADMIN_EMAIL.equalsIgnoreCase(sp.getString("email", "").trim());
+              }
+
+              public static void openAdminPanel(Activity act) {
+                  if (!isCurrentUserAdmin(act)) {
+                      Toast.makeText(act, "Admin access only", Toast.LENGTH_SHORT).show();
+                      return;
+                  }
+                  ScrollView sv = new ScrollView(act);
                   LinearLayout box = new LinearLayout(act);
                   box.setOrientation(LinearLayout.VERTICAL);
                   box.setBackgroundColor(Color.parseColor("#0B0B0D"));
-                  box.setPadding(28, 24, 28, 24);
+                  box.setPadding(24, 20, 24, 20);
+                  sv.addView(box);
 
                   TextView title = new TextView(act);
-                  title.setText("ANSH CLIENT - LOGIN");
+                  title.setText("ANSH CLIENT - ADMIN PANEL");
                   title.setTextColor(Color.parseColor("#EAB308"));
                   title.setTypeface(null, Typeface.BOLD);
                   title.setTextSize(17);
+                  title.setPadding(0, 0, 0, 14);
                   box.addView(title);
 
-                  TextView sub = new TextView(act);
-                  sub.setText("Admin email (" + ADMIN_EMAIL + ") requires no password.");
-                  sub.setTextColor(Color.LTGRAY);
-                  sub.setTextSize(11);
-                  sub.setPadding(0, 6, 0, 14);
-                  box.addView(sub);
+                  CheckBox cbMaint = new CheckBox(act);
+                  cbMaint.setText("Maintenance Mode (Lock Users)");
+                  cbMaint.setTextColor(Color.WHITE);
+                  box.addView(cbMaint);
 
-                  EditText etEmail = new EditText(act);
-                  etEmail.setHint("Email address");
-                  etEmail.setHintTextColor(Color.GRAY);
-                  etEmail.setTextColor(Color.WHITE);
-                  etEmail.setBackgroundColor(Color.parseColor("#141418"));
-                  etEmail.setPadding(16, 12, 16, 12);
-                  box.addView(etEmail);
+                  CheckBox cbForce = new CheckBox(act);
+                  cbForce.setText("Force Update");
+                  cbForce.setTextColor(Color.WHITE);
+                  box.addView(cbForce);
 
-                  EditText etPass = new EditText(act);
-                  etPass.setHint("Password (optional for Admin)");
-                  etPass.setHintTextColor(Color.GRAY);
-                  etPass.setTextColor(Color.WHITE);
-                  etPass.setBackgroundColor(Color.parseColor("#141418"));
-                  etPass.setPadding(16, 12, 16, 12);
-                  LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                  plp.setMargins(0, 12, 0, 0);
-                  etPass.setLayoutParams(plp);
-                  box.addView(etPass);
+                  EditText etUrl = new EditText(act);
+                  etUrl.setHint("Update APK / Download URL");
+                  etUrl.setHintTextColor(Color.GRAY);
+                  etUrl.setTextColor(Color.WHITE);
+                  etUrl.setBackgroundColor(Color.parseColor("#141418"));
+                  etUrl.setPadding(14, 12, 14, 12);
+                  box.addView(etUrl);
+
+                  CheckBox cbNotice = new CheckBox(act);
+                  cbNotice.setText("Show Live Notice Banner");
+                  cbNotice.setTextColor(Color.WHITE);
+                  cbNotice.setPadding(0, 12, 0, 0);
+                  box.addView(cbNotice);
+
+                  EditText etNotice = new EditText(act);
+                  etNotice.setHint("Notice message for users");
+                  etNotice.setHintTextColor(Color.GRAY);
+                  etNotice.setTextColor(Color.WHITE);
+                  etNotice.setBackgroundColor(Color.parseColor("#141418"));
+                  etNotice.setPadding(14, 12, 14, 12);
+                  box.addView(etNotice);
+
+                  EditText etBan = new EditText(act);
+                  etBan.setHint("Banned emails (comma separated)");
+                  etBan.setHintTextColor(Color.GRAY);
+                  etBan.setTextColor(Color.WHITE);
+                  etBan.setBackgroundColor(Color.parseColor("#141418"));
+                  etBan.setPadding(14, 12, 14, 12);
+                  LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                      ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  blp.setMargins(0, 12, 0, 0);
+                  etBan.setLayoutParams(blp);
+                  box.addView(etBan);
 
                   AlertDialog dlg = new AlertDialog.Builder(act)
-                      .setView(box)
-                      .setCancelable(false)
-                      .setPositiveButton("Continue", null)
-                      .setNegativeButton("Exit", (d, w) -> act.finishAffinity())
+                      .setView(sv)
+                      .setPositiveButton("Save to Firebase", null)
+                      .setNegativeButton("Close", null)
                       .create();
 
-                  dlg.setOnShowListener(dialog -> {
-                      Button bOk = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
-                      bOk.setTextColor(Color.parseColor("#EAB308"));
-                      bOk.setOnClickListener(v -> {
-                          String email = etEmail.getText().toString().trim().toLowerCase();
-                          String pass = etPass.getText().toString();
-                          if (email.isEmpty() || !email.contains("@")) {
-                              Toast.makeText(act, "Enter a valid email", Toast.LENGTH_SHORT).show();
-                              return;
+                  new Thread(() -> {
+                      try {
+                          String raw = httpGetString(DB_URL + "/ansh_admin.json");
+                          if (!raw.isEmpty() && !raw.equals("null")) {
+                              JSONObject cfg = new JSONObject(raw);
+                              act.runOnUiThread(() -> {
+                                  cbMaint.setChecked(cfg.optBoolean("maintenance", false));
+                                  cbForce.setChecked(cfg.optBoolean("force_update", false));
+                                  etUrl.setText(cfg.optString("update_url", ""));
+                                  cbNotice.setChecked(cfg.optBoolean("notice_enabled", false));
+                                  etNotice.setText(cfg.optString("notice_text", ""));
+                                  etBan.setText(cfg.optString("banned_emails", ""));
+                              });
                           }
-                          if (!email.equals(ADMIN_EMAIL) && pass.length() < 4) {
-                              Toast.makeText(act, "Enter password (min 4 chars)", Toast.LENGTH_SHORT).show();
-                              return;
-                          }
-                          sp.edit().putString("email", email).apply();
-                          dlg.dismiss();
-                          checkRemoteAdmin(act, sp, email);
+                      } catch (Exception ignored) {}
+                  }).start();
+
+                  dlg.setOnShowListener(d -> {
+                      Button bSave = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
+                      bSave.setTextColor(Color.parseColor("#EAB308"));
+                      bSave.setOnClickListener(v -> {
+                          bSave.setEnabled(false);
+                          new Thread(() -> {
+                              try {
+                                  JSONObject obj = new JSONObject();
+                                  obj.put("maintenance", cbMaint.isChecked());
+                                  obj.put("force_update", cbForce.isChecked());
+                                  obj.put("update_url", etUrl.getText().toString().trim());
+                                  obj.put("notice_enabled", cbNotice.isChecked());
+                                  obj.put("notice_text", etNotice.getText().toString().trim());
+                                  obj.put("banned_emails", etBan.getText().toString().trim());
+                                  putJson(DB_URL + "/ansh_admin.json", obj.toString());
+                                  act.runOnUiThread(() -> {
+                                      Toast.makeText(act, "Admin settings saved!", Toast.LENGTH_LONG).show();
+                                      dlg.dismiss();
+                                  });
+                              } catch (Exception e) {
+                                  act.runOnUiThread(() -> {
+                                      bSave.setEnabled(true);
+                                      Toast.makeText(act, "Save failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                                  });
+                              }
+                          }).start();
                       });
                   });
                   dlg.show();
               }
 
+              private static void showFullScreenGoogleLogin(Activity act, SharedPreferences sp) {
+                  Dialog fullDlg = new Dialog(act, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+                  fullDlg.setCancelable(false);
+
+                  LinearLayout root = new LinearLayout(act);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setGravity(Gravity.CENTER);
+                  root.setBackgroundColor(Color.parseColor("#0B0B0D"));
+                  root.setPadding(48, 48, 48, 48);
+
+                  ImageView logoView = new ImageView(act);
+                  int logoId = act.getResources().getIdentifier("ansh_custom_logo", "drawable", act.getPackageName());
+                  if (logoId != 0) {
+                      logoView.setImageResource(logoId);
+                      LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(160, 160);
+                      lLp.setMargins(0, 0, 0, 16);
+                      logoView.setLayoutParams(lLp);
+                      root.addView(logoView);
+                  }
+
+                  TextView brand = new TextView(act);
+                  brand.setText("ANSH CLIENT LAUNCHER");
+                  brand.setTextColor(Color.parseColor("#EAB308"));
+                  brand.setTypeface(null, Typeface.BOLD);
+                  brand.setTextSize(22);
+                  brand.setGravity(Gravity.CENTER);
+                  root.addView(brand);
+
+                  TextView sub = new TextView(act);
+                  sub.setText("Sign in to continue — No password required");
+                  sub.setTextColor(Color.LTGRAY);
+                  sub.setTextSize(13);
+                  sub.setGravity(Gravity.CENTER);
+                  sub.setPadding(0, 12, 0, 44);
+                  root.addView(sub);
+
+                  Button googleBtn = new Button(act);
+                  googleBtn.setText("G   Continue with Google");
+                  googleBtn.setAllCaps(false);
+                  googleBtn.setTextColor(Color.parseColor("#0B0B0D"));
+                  googleBtn.setTypeface(null, Typeface.BOLD);
+                  googleBtn.setTextSize(15);
+                  googleBtn.setPadding(32, 24, 32, 24);
+                  GradientDrawable gBg = new GradientDrawable();
+                  gBg.setColor(Color.WHITE);
+                  gBg.setCornerRadius(16f);
+                  googleBtn.setBackground(gBg);
+                  LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(
+                      ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  googleBtn.setLayoutParams(gLp);
+                  root.addView(googleBtn);
+
+                  TextView orTxt = new TextView(act);
+                  orTxt.setText("or enter Google / email address (no password)");
+                  orTxt.setTextColor(Color.GRAY);
+                  orTxt.setTextSize(11);
+                  orTxt.setGravity(Gravity.CENTER);
+                  orTxt.setPadding(0, 28, 0, 12);
+                  root.addView(orTxt);
+
+                  EditText etEmail = new EditText(act);
+                  etEmail.setHint("you@gmail.com");
+                  etEmail.setHintTextColor(Color.GRAY);
+                  etEmail.setTextColor(Color.WHITE);
+                  etEmail.setBackgroundColor(Color.parseColor("#141418"));
+                  etEmail.setPadding(24, 18, 24, 18);
+                  root.addView(etEmail);
+
+                  Button contBtn = new Button(act);
+                  contBtn.setText("Continue");
+                  contBtn.setAllCaps(false);
+                  contBtn.setTextColor(Color.parseColor("#0B0B0D"));
+                  contBtn.setTypeface(null, Typeface.BOLD);
+                  contBtn.setTextSize(14);
+                  GradientDrawable yBg = new GradientDrawable();
+                  yBg.setColor(Color.parseColor("#EAB308"));
+                  yBg.setCornerRadius(16f);
+                  contBtn.setBackground(yBg);
+                  LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                      ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  cLp.setMargins(0, 16, 0, 0);
+                  contBtn.setLayoutParams(cLp);
+                  root.addView(contBtn);
+
+                  googleBtn.setOnClickListener(v -> {
+                      String typed = etEmail.getText().toString().trim().toLowerCase();
+                      String chosen = typed.contains("@") ? typed : ("player_" + android.os.Build.MODEL.replaceAll("[^A-Za-z0-9]", "").toLowerCase() + "@google.ansh");
+                      sp.edit().putString("email", chosen).apply();
+                      fullDlg.dismiss();
+                      checkRemoteAdmin(act, sp, chosen);
+                  });
+
+                  contBtn.setOnClickListener(v -> {
+                      String email = etEmail.getText().toString().trim().toLowerCase();
+                      if (email.isEmpty() || !email.contains("@")) {
+                          Toast.makeText(act, "Enter a valid email", Toast.LENGTH_SHORT).show();
+                          return;
+                      }
+                      sp.edit().putString("email", email).apply();
+                      fullDlg.dismiss();
+                      checkRemoteAdmin(act, sp, email);
+                  });
+
+                  fullDlg.setContentView(root, new ViewGroup.LayoutParams(
+                      ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                  fullDlg.show();
+              }
+
               private static void checkRemoteAdmin(Activity act, SharedPreferences sp, String email) {
+                  boolean isAdmin = email.equals(ADMIN_EMAIL);
+                  if (isAdmin) {
+                      act.runOnUiThread(() -> {
+                          Button admBtn = new Button(act);
+                          admBtn.setText("ADMIN PANEL");
+                          admBtn.setTextColor(Color.parseColor("#0B0B0D"));
+                          admBtn.setTypeface(null, Typeface.BOLD);
+                          admBtn.setTextSize(11);
+                          GradientDrawable bg = new GradientDrawable();
+                          bg.setColor(Color.parseColor("#EAB308"));
+                          bg.setCornerRadius(18f);
+                          admBtn.setBackground(bg);
+                          admBtn.setPadding(24, 10, 24, 10);
+                          FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                              ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
+                          lp.setMargins(0, 120, 20, 0);
+                          admBtn.setOnClickListener(v -> openAdminPanel(act));
+                          act.addContentView(admBtn, lp);
+                      });
+                  }
+
                   new Thread(() -> {
                       try {
-                          URL u = new URL(DB_URL + "/ansh_admin.json");
-                          HttpURLConnection c = (HttpURLConnection) u.openConnection();
-                          c.setRequestProperty("User-Agent", "AnshClientLauncher/1.0");
-                          c.setConnectTimeout(6000);
-                          c.setReadTimeout(6000);
-                          if (c.getResponseCode() != 200) return;
-                          BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream()));
-                          StringBuilder sb = new StringBuilder();
-                          String line;
-                          while ((line = br.readLine()) != null) sb.append(line);
-                          br.close();
-                          String raw = sb.toString().trim();
+                          String raw = httpGetString(DB_URL + "/ansh_admin.json");
                           if (raw.isEmpty() || raw.equals("null")) return;
                           JSONObject cfg = new JSONObject(raw);
                           boolean maintenance = cfg.optBoolean("maintenance", false);
@@ -480,7 +713,6 @@ jobs:
                           boolean noticeEnabled = cfg.optBoolean("notice_enabled", false);
                           String noticeText = cfg.optString("notice_text", "");
                           String bannedRaw = cfg.optString("banned_emails", "").toLowerCase();
-                          boolean isAdmin = email.equals(ADMIN_EMAIL);
                           boolean isBanned = !isAdmin && !bannedRaw.isEmpty() && bannedRaw.contains(email);
 
                           act.runOnUiThread(() -> {
@@ -491,7 +723,7 @@ jobs:
                                       .setCancelable(false)
                                       .setPositiveButton("Switch Account", (d, w) -> {
                                           sp.edit().remove("email").apply();
-                                          showLoginDialog(act, sp);
+                                          showFullScreenGoogleLogin(act, sp);
                                       })
                                       .setNegativeButton("Exit", (d, w) -> act.finishAffinity())
                                       .show();
@@ -531,18 +763,48 @@ jobs:
                       } catch (Exception ignored) {}
                   }).start();
               }
+
+              private static String httpGetString(String urlStr) throws Exception {
+                  HttpURLConnection c = (HttpURLConnection) new URL(urlStr).openConnection();
+                  c.setRequestProperty("User-Agent", "AnshClientLauncher/1.0");
+                  c.setConnectTimeout(6000);
+                  c.setReadTimeout(6000);
+                  if (c.getResponseCode() != 200) return "";
+                  BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream()));
+                  StringBuilder sb = new StringBuilder();
+                  String line;
+                  while ((line = br.readLine()) != null) sb.append(line);
+                  br.close();
+                  return sb.toString().trim();
+              }
+
+              private static void putJson(String urlStr, String jsonBody) throws Exception {
+                  HttpURLConnection c = (HttpURLConnection) new URL(urlStr).openConnection();
+                  c.setRequestMethod("PUT");
+                  c.setDoOutput(true);
+                  c.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                  c.setRequestProperty("User-Agent", "AnshClientLauncher/1.0");
+                  c.setConnectTimeout(6000);
+                  c.setReadTimeout(6000);
+                  try (OutputStream os = c.getOutputStream()) {
+                      os.write(jsonBody.getBytes("UTF-8"));
+                  }
+                  int code = c.getResponseCode();
+                  if (code < 200 || code >= 300) {
+                      throw new IOException("HTTP " + code + " — check Firebase Realtime Database rules");
+                  }
+              }
           }
           '''
           open("app_mojo/src/main/java/git/artdeell/mojo/AnshFirebaseGate.java", "w", encoding="utf-8").write(auth_java)
 
           act_p = "app_mojo/src/main/java/git/artdeell/mojo/LauncherActivity.java"
           act_t = open(act_p, encoding="utf-8").read()
-          if "AnshModrinthStore.attachButton" not in act_t:
-              act_t = act_t.replace("bindViews();", "bindViews();\n        AnshModrinthStore.attachButton(this);")
+          act_t = act_t.replace("\n        AnshModrinthStore.attachButton(this);", "").replace("AnshModrinthStore.attachButton(this);", "")
           if "AnshFirebaseGate.enforce" not in act_t:
               act_t = act_t.replace("bindViews();", "bindViews();\n        AnshFirebaseGate.enforce(this);")
           open(act_p, "w", encoding="utf-8").write(act_t)
-          print("Applied v6: Modrinth Store + Mandatory Login + Remote Admin!")
+          print("Applied v9: Visible In-App Admin Panel for sakharepurva83@gmail.com + Firebase Sync!")
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -558,10 +820,10 @@ jobs:
         run: |
           mkdir -p out
           gradle :app_mojo:assembleFullDebug
-          mv app_mojo/build/outputs/apk/full/debug/app_mojo-full-debug.apk out/Ansh-Client-Launcher-v6.apk
+          mv app_mojo/build/outputs/apk/full/debug/app_mojo-full-debug.apk out/Ansh-Client-Launcher-v9.apk
 
       - name: Upload Ansh Client Launcher APK
         uses: actions/upload-artifact@v4
         with:
-          name: Ansh-Client-Launcher-v6-APK
-          path: out/Ansh-Client-Launcher-v6.apk
+          name: Ansh-Client-Launcher-v9-APK
+          path: out/Ansh-Client-Launcher-v9.apk
