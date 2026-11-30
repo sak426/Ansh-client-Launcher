@@ -38,11 +38,12 @@ jobs:
           name: mesa-aar
           path: app_mojo/libs
 
-      - name: Apply Ansh Client Launcher Auto-Setup
+      - name: Apply Ansh Client Launcher Full Setup & Auto-Fix
         shell: python3 {0}
         run: |
-          import glob, re
+          import glob, os, re
 
+          # 1. Package ID aur Version Name
           gradle_path = "app_mojo/build.gradle"
           with open(gradle_path, "r", encoding="utf-8") as f:
               g = f.read()
@@ -52,6 +53,7 @@ jobs:
               f.write(g)
           print("Updated app_mojo/build.gradle")
 
+          # 2. App Name: Ansh Client Launcher
           for path in glob.glob("app_mojo/src/main/res/values*/strings.xml"):
               with open(path, "r", encoding="utf-8") as f:
                   text = f.read()
@@ -60,36 +62,7 @@ jobs:
               if updated != text:
                   with open(path, "w", encoding="utf-8") as f:
                       f.write(updated)
-                  print("Updated app_name in:", path)
 
-          for path in glob.glob("app_mojo/src/main/res/xml/*.xml"):
-              with open(path, "r", encoding="utf-8") as f:
-                  text = f.read()
-              updated = re.sub(r'(android:key="force_english"[^>]*?android:defaultValue=")false(")', r'\1true\2', text, flags=re.DOTALL)
-              if updated != text:
-                  with open(path, "w", encoding="utf-8") as f:
-                      f.write(updated)
-                  print("Enabled Force English in:", path)
-
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.14.5"
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '17'
-
-      - name: Build Ansh Client Launcher Full APK
-        run: |
-          mkdir -p out
-          gradle :app_mojo:assembleFullDebug
-          mv app_mojo/build/outputs/apk/full/debug/app_mojo-full-debug.apk out/Ansh-Client-Launcher-v1.apk
-
-      - name: Upload Ansh Client Launcher APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: Ansh-Client-Launcher-v1-APK
-          path: out/Ansh-Client-Launcher-v1.apk
+          # 3. Custom Discord Server Link
+          discord_url = "
           
