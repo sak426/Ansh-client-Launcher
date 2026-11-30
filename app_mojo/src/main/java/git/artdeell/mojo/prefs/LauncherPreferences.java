@@ -1,237 +1,160 @@
-package git.artdeell.mojo.prefs;
+name: Build Ansh Client Launcher APK
 
-import static android.os.Build.VERSION.SDK_INT;
-import static android.os.Build.VERSION_CODES.P;
+on:
+  push:
+  workflow_dispatch:
 
-import static git.artdeell.mojo.Architecture.is32BitsDevice;
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    env:
+      CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: true
 
-import android.app.Activity;
-import android.content.*;
-import android.graphics.Rect;
-import android.os.Build;
-import android.util.DisplayMetrics;
-import android.util.Log;
+      - name: Get LTW
+        uses: dawidd6/action-download-artifact@v6
+        continue-on-error: true
+        with:
+          github_token: ${{ github.token }}
+          repo: MojoLauncher/LTW
+          workflow: android.yml
+          workflow_conclusion: success
+          name: output-aar
+          path: app_mojo/libs
 
-import git.artdeell.mojo.*;
+      - name: Get Mesa
+        uses: dawidd6/action-download-artifact@v6
+        continue-on-error: true
+        with:
+          github_token: ${{ github.token }}
+          repo: MojoLauncher/mesa-unified2
+          workflow: android.yml
+          workflow_conclusion: success
+          branch: mojo/26.3
+          name: mesa-aar
+          path: app_mojo/libs
 
-import git.artdeell.mojo.Tools;
-import git.artdeell.mojo.multirt.MultiRTUtils;
-import git.artdeell.mojo.utils.GpuUtils;
-import git.artdeell.mojo.utils.JREUtils;
+      - name: Apply Ansh Client Launcher Full FPS & Control Setup
+        shell: python3 {0}
+        run: |
+          import glob, os, re
 
-import java.io.IOException;
+          # 1. Package ID aur Version Name
+          gradle_path = "app_mojo/build.gradle"
+          with open(gradle_path, "r", encoding="utf-8") as f:
+              g = f.read()
+          g = g.replace("git.artdeell.mjlaunch", "com.ansh.client")
+          g = g.replace("justicia-", "AnshClientLauncher-")
+          with open(gradle_path, "w", encoding="utf-8") as f:
+              f.write(g)
+          print("Updated app_mojo/build.gradle")
 
-import git.artdeell.mojo.R;
+          # 2. App Name: Ansh Client Launcher
+          for path in glob.glob("app_mojo/src/main/res/values*/strings.xml"):
+              with open(path, "r", encoding="utf-8") as f:
+                  text = f.read()
+              updated = re.sub(r'(<string\s+name="app_name"[^>]*>)[^<]*(</string>)', r'\1Ansh Client Launcher\2', text)
+              updated = re.sub(r'(<string\s+name="app_short_name"[^>]*>)[^<]*(</string>)', r'\1Ansh Client Launcher\2', updated)
+              if updated != text:
+                  with open(path, "w", encoding="utf-8") as f:
+                      f.write(updated)
 
-public class LauncherPreferences {
-    public static final String PREF_KEY_CURRENT_INSTANCE = "currentInstance";
-    public static final String PREF_KEY_SKIP_NOTIFICATION_CHECK = "skipNotificationPermissionCheck";
+          # 3. Custom Discord Server Link
+          discord_url = "https://discord.gg/xgHjk5h2aq"
+          discord_pattern = re.compile(r'https?://(?:discord\.gg|discord\.com/invite|dsc\.gg)/[A-Za-z0-9_-]+')
+          for root, _, files in os.walk("app_mojo/src/main"):
+              for fn in files:
+                  if fn.endswith((".xml", ".java")):
+                      p = os.path.join(root, fn)
+                      with open(p, "r", encoding="utf-8", errors="ignore") as f:
+                          text = f.read()
+                      updated = discord_pattern.sub(discord_url, text)
+                      if updated != text:
+                          with open(p, "w", encoding="utf-8") as f:
+                              f.write(updated)
+                          print("Updated Discord link in:", p)
 
-    public static SharedPreferences DEFAULT_PREF;
-    public static String PREF_RENDERER = "opengles2";
+          # 4. Upgraded 2-Finger Chat & Menu Scroll
+          gui_path = "app_mojo/src/main/java/git/artdeell/mojo/game/InGUIEventProcessor.java"
+          if os.path.exists(gui_path):
+              with open(gui_path, "r", encoding="utf-8") as f:
+                  gui = f.read()
+              gui = gui.replace("Tools.dpToPx(6)", "Tools.dpToPx(4)")
+              gui = gui.replace("if(pointerCount == 1 || LauncherPreferences.PREF_DISABLE_GESTURES) {", "if(pointerCount == 1) {")
+              gui = gui.replace("} else mScroller.performScroll(mTracker.getMotionVector());", "} else { if(mIsMouseDown) disableMouse(); mScroller.performScroll(mTracker.getMotionVector()); }")
+              with open(gui_path, "w", encoding="utf-8") as f:
+                  f.write(gui)
+              print("Upgraded 2-Finger Scroll in InGUIEventProcessor.java")
 
-	public static boolean PREF_IGNORE_NOTCH = false;
-	public static float PREF_BUTTONSIZE = 100f;
-	public static float PREF_MOUSESCALE = 1f;
-	public static int PREF_LONGPRESS_TRIGGER = 300;
-	public static String PREF_DEFAULTCTRL_PATH = Tools.CTRLDEF_FILE;
-	public static String PREF_CUSTOM_JAVA_ARGS;
-    public static boolean PREF_FORCE_ENGLISH = false;
-    public static final String PREF_VERSION_REPOS = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
-    public static boolean PREF_DISABLE_GESTURES = false;
-    public static boolean PREF_DISABLE_SWAP_HAND = false;
-    public static float PREF_MOUSESPEED = 1f;
-    public static int PREF_RAM_ALLOCATION;
-    public static String PREF_DEFAULT_RUNTIME;
-    public static boolean PREF_SUSTAINED_PERFORMANCE = false;
-    public static boolean PREF_VIRTUAL_MOUSE_START = false;
-    public static boolean PREF_USE_ALTERNATE_SURFACE = true;
-    public static boolean PREF_JAVA_SANDBOX = true;
-    public static float PREF_SCALE_FACTOR = 1f;
+          # 5. Exact LauncherPreferences.java FPS, RAM & Display Tweaks
+          pref_path = "app_mojo/src/main/java/git/artdeell/mojo/prefs/LauncherPreferences.java"
+          if os.path.exists(pref_path):
+              with open(pref_path, "r", encoding="utf-8") as f:
+                  pref = f.read()
 
-    public static boolean PREF_ENABLE_GYRO = false;
-    public static float PREF_GYRO_SENSITIVITY = 1f;
-    public static int PREF_GYRO_SAMPLE_RATE = 16;
-    public static boolean PREF_GYRO_SMOOTHING = true;
-    public static boolean PREF_GYRO_INVERT_X = false;
-    public static boolean PREF_GYRO_INVERT_Y = false;
+              jvm_flags = "-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=50 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC"
+              replacements = [
+                  ('getBoolean("force_english", false)', 'getBoolean("force_english", true)'),
+                  ('getBoolean("ignoreNotch", false)', 'getBoolean("ignoreNotch", true)'),
+                  ('getBoolean("bigCoreAffinity", false)', 'getBoolean("bigCoreAffinity", true)'),
+                  ('getBoolean("force_vsync", isDevicePowerful)', 'getBoolean("force_vsync", false)'),
+                  ('getBoolean("sustainedPerformance", isDevicePowerful)', 'getBoolean("sustainedPerformance", false)'),
+                  ('getString("javaArgs", "")', 'getString("javaArgs", "' + jvm_flags + '")'),
+                  ('return 2048; //Default RAM allocation for 64 bits', 'if (deviceRam < 8192) return 2048;\n        return 3072; // Ansh Client Auto RAM for 8GB+ devices'),
+              ]
+              for old, new in replacements:
+                  pref = pref.replace(old, new)
 
-    public static boolean PREF_FORCE_VSYNC = false;
+              with open(pref_path, "w", encoding="utf-8") as f:
+                  f.write(pref)
+              print("Applied exact FPS & RAM optimizations in LauncherPreferences.java")
 
-    public static boolean PREF_USE_ANGLE = false;
+          # 6. Sync XML Preference Switches
+          for path in glob.glob("app_mojo/src/main/res/xml/*.xml"):
+              with open(path, "r", encoding="utf-8") as f:
+                  text = f.read()
+              updated = text
+              for key in ["force_english", "ignoreNotch", "bigCoreAffinity"]:
+                  updated = re.sub(
+                      r'(android:key="' + key + r'"[^>]*?android:defaultValue=")false(")',
+                      r'\1true\2',
+                      updated,
+                      flags=re.DOTALL
+                  )
+              for key in ["force_vsync", "sustainedPerformance"]:
+                  updated = re.sub(
+                      r'(android:key="' + key + r'"[^>]*?android:defaultValue=")true(")',
+                      r'\1false\2',
+                      updated,
+                      flags=re.DOTALL
+                  )
+              if updated != text:
+                  with open(path, "w", encoding="utf-8") as f:
+                      f.write(updated)
+                  print("Synced XML defaults in:", path)
 
-    public static boolean PREF_BUTTON_ALL_CAPS = true;
-    public static boolean PREF_DUMP_SHADERS = false;
-    public static float PREF_DEADZONE_SCALE = 1f;
-    public static boolean PREF_BIG_CORE_AFFINITY = false;
-    public static boolean PREF_ZINK_PREFER_SYSTEM_DRIVER = false;
-    public static boolean PREF_VERIFY_MANIFEST = true;
-    public static String PREF_DOWNLOAD_SOURCE = "default";
-    public static boolean PREF_SKIP_NOTIFICATION_PERMISSION_CHECK = false;
-    public static boolean PREF_RAPID_START = true;
-    public static boolean PREF_VERIFY_FILES = true;
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.5"
 
-    public static boolean PREF_FREEDRENO_SYSMEM = false;
-    public static boolean PREF_KEYBOARD_AUTOPANNING = true;
-    public static boolean PREF_MIGRATION_NOTICE = true;
-    public static boolean PREF_ALSOFT_FORCE_OPENSL = false;
-    public static boolean PREF_SHOW_MEMORY_WARNING_DIALOG = true;
-    public static short PREF_BUTTON_TRANSPARENCY = 100;
-    public static boolean PREF_UBWC_WORKAROUND = false;
-    public static boolean PREF_DISABLE_BLOCKLIST = false;
-    public static String PREF_VULKAN_DRIVER = null;
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
 
-    public static void loadPreferences(Context ctx) {
-        //Required for CTRLDEF_FILE and MultiRT
-        Tools.initStorageConstants(ctx);
-        boolean isDevicePowerful = isDevicePowerful(ctx);
+      - name: Build Ansh Client Launcher Full APK
+        run: |
+          mkdir -p out
+          gradle :app_mojo:assembleFullDebug
+          mv app_mojo/build/outputs/apk/full/debug/app_mojo-full-debug.apk out/Ansh-Client-Launcher-v3.apk
 
-        PREF_RENDERER = DEFAULT_PREF.getString("renderer", "opengles2");
-        PREF_BUTTONSIZE = DEFAULT_PREF.getInt("buttonscale", 100);
-        PREF_MOUSESCALE = DEFAULT_PREF.getInt("mousescale", 100)/100f;
-        PREF_MOUSESPEED = ((float)DEFAULT_PREF.getInt("mousespeed",100))/100f;
-        PREF_IGNORE_NOTCH = DEFAULT_PREF.getBoolean("ignoreNotch", false);
-		PREF_LONGPRESS_TRIGGER = DEFAULT_PREF.getInt("timeLongPressTrigger", 300);
-		PREF_DEFAULTCTRL_PATH = DEFAULT_PREF.getString("defaultCtrl", Tools.CTRLDEF_FILE);
-        PREF_FORCE_ENGLISH = DEFAULT_PREF.getBoolean("force_english", false);
-        PREF_DISABLE_GESTURES = DEFAULT_PREF.getBoolean("disableGestures",false);
-        PREF_DISABLE_SWAP_HAND = DEFAULT_PREF.getBoolean("disableDoubleTap", false);
-        PREF_RAM_ALLOCATION = DEFAULT_PREF.getInt("allocation", findBestRAMAllocation(ctx));
-        PREF_CUSTOM_JAVA_ARGS = DEFAULT_PREF.getString("javaArgs", "");
-        PREF_SUSTAINED_PERFORMANCE = DEFAULT_PREF.getBoolean("sustainedPerformance", isDevicePowerful);
-        PREF_VIRTUAL_MOUSE_START = DEFAULT_PREF.getBoolean("mouse_start", false);
-        PREF_USE_ALTERNATE_SURFACE = DEFAULT_PREF.getBoolean("alternate_surface", isDevicePowerful);
-        PREF_JAVA_SANDBOX = DEFAULT_PREF.getBoolean("java_sandbox", true);
-        PREF_SCALE_FACTOR = DEFAULT_PREF.getInt("resolutionRatio", findBestResolution(ctx, isDevicePowerful))/100f;
-        PREF_ENABLE_GYRO = DEFAULT_PREF.getBoolean("enableGyro", false);
-        PREF_GYRO_SENSITIVITY = ((float)DEFAULT_PREF.getInt("gyroSensitivity", 100))/100f;
-        PREF_GYRO_SAMPLE_RATE = DEFAULT_PREF.getInt("gyroSampleRate", 16);
-        PREF_GYRO_SMOOTHING = DEFAULT_PREF.getBoolean("gyroSmoothing", true);
-        PREF_GYRO_INVERT_X = DEFAULT_PREF.getBoolean("gyroInvertX", false);
-        PREF_GYRO_INVERT_Y = DEFAULT_PREF.getBoolean("gyroInvertY", false);
-        PREF_FORCE_VSYNC = DEFAULT_PREF.getBoolean("force_vsync", isDevicePowerful);
-        PREF_USE_ANGLE = DEFAULT_PREF.getBoolean("use_angle", false);
-        PREF_BUTTON_ALL_CAPS = DEFAULT_PREF.getBoolean("buttonAllCaps", true);
-        PREF_DUMP_SHADERS = DEFAULT_PREF.getBoolean("dump_shaders", false);
-        PREF_DEADZONE_SCALE = ((float) DEFAULT_PREF.getInt("gamepad_deadzone_scale", 100))/100f;
-        PREF_BIG_CORE_AFFINITY = DEFAULT_PREF.getBoolean("bigCoreAffinity", false);
-        PREF_ZINK_PREFER_SYSTEM_DRIVER = DEFAULT_PREF.getBoolean("zinkPreferSystemDriver", !hasVulkanDrivers());
-        PREF_DOWNLOAD_SOURCE = DEFAULT_PREF.getString("downloadSource", "default");
-        PREF_VERIFY_MANIFEST = DEFAULT_PREF.getBoolean("verifyManifest", true);
-        PREF_SKIP_NOTIFICATION_PERMISSION_CHECK = DEFAULT_PREF.getBoolean(PREF_KEY_SKIP_NOTIFICATION_CHECK, false);
-        PREF_VERIFY_FILES = DEFAULT_PREF.getBoolean("checkGameFiles", true);
-        PREF_RAPID_START = DEFAULT_PREF.getBoolean("fastStartupCheck", true);
-        PREF_FREEDRENO_SYSMEM = DEFAULT_PREF.getBoolean("freedrenoSysmem", false);
-        PREF_KEYBOARD_AUTOPANNING = DEFAULT_PREF.getBoolean("keyboardAutoPanning", true);
-        PREF_MIGRATION_NOTICE = DEFAULT_PREF.getBoolean("migrationNotice", true);
-        PREF_ALSOFT_FORCE_OPENSL = DEFAULT_PREF.getBoolean("alsoftForceOpenSL", false);
-        PREF_SHOW_MEMORY_WARNING_DIALOG = DEFAULT_PREF.getBoolean("showMemoryWarning", true);
-        PREF_BUTTON_TRANSPARENCY = (short) DEFAULT_PREF.getInt("buttonTransparency", 100);
-        PREF_UBWC_WORKAROUND = DEFAULT_PREF.getBoolean("ubwcWorkaround", false);
-        PREF_DISABLE_BLOCKLIST = DEFAULT_PREF.getBoolean("disableServerBlocklist", true);
-        PREF_VULKAN_DRIVER = DEFAULT_PREF.getString("customVulkanDriver", null);
-
-        String argLwjglLibname = "-Dorg.lwjgl.opengl.libname=";
-        for (String arg : JREUtils.parseJavaArguments(PREF_CUSTOM_JAVA_ARGS)) {
-            if (arg.startsWith(argLwjglLibname)) {
-                // purge arg
-                DEFAULT_PREF.edit().putString("javaArgs",
-                    PREF_CUSTOM_JAVA_ARGS.replace(arg, "")).apply();
-            }
-        }
-        if(DEFAULT_PREF.contains("defaultRuntime")) {
-            PREF_DEFAULT_RUNTIME = DEFAULT_PREF.getString("defaultRuntime","");
-        }else{
-            if(MultiRTUtils.getRuntimes().isEmpty()) {
-                PREF_DEFAULT_RUNTIME = "";
-                return;
-            }
-            PREF_DEFAULT_RUNTIME = MultiRTUtils.getRuntimes().get(0).name;
-            LauncherPreferences.DEFAULT_PREF.edit().putString("defaultRuntime",LauncherPreferences.PREF_DEFAULT_RUNTIME).apply();
-        }
-    }
-
-    /**
-     * This functions aims at finding the best default RAM amount,
-     * according to the RAM amount of the physical device.
-     * Put not enough RAM ? Minecraft will lag and crash.
-     * Put too much RAM ?
-     * The GC will lag, android won't be able to breathe properly.
-     * @param ctx Context needed to get the total memory of the device.
-     * @return The best default value found.
-     */
-    private static int findBestRAMAllocation(Context ctx){
-        int deviceRam = Tools.getTotalDeviceMemory(ctx);
-        if (deviceRam < 1024) return 296;
-        if (deviceRam < 1536) return 448;
-        if (deviceRam < 2048) return 656;
-        // Limit the max for 32 bits devices more harshly
-        if (is32BitsDevice()) return 696;
-
-        if (deviceRam < 3064) return 936;
-        if (deviceRam < 4096) return 1144;
-        if (deviceRam < 6144) return 1536;
-        return 2048; //Default RAM allocation for 64 bits
-    }
-
-    /// Find a correct resolution for the device
-    ///
-    /// Some devices are shipped with a ridiculously high resolution, which can cause performance issues
-    /// This function will try to find a resolution that is good enough for the device
-    private static int findBestResolution(Context context, boolean isDevicePowerful) {
-        DisplayMetrics metrics = context.getResources().getDisplayMetrics();
-        int minSide = Math.min(metrics.widthPixels, metrics.heightPixels);
-        int targetSide = isDevicePowerful ? 1080 : 720;
-        if (minSide <= targetSide) return 100; // No need to scale down
-
-        float ratio = (100f * targetSide / minSide);
-        // The value must match the seekbar values
-        int increment = context.getResources().getInteger(R.integer.resolution_seekbar_increment);
-        return (int) (Math.ceil(ratio / increment) * increment);
-    }
-
-    /// Check if the device is considered powerful.
-    /// Powerful devices will have some energy saving tweaks enabled by default
-    private static boolean isDevicePowerful(Context context) {
-        if (SDK_INT < Build.VERSION_CODES.Q) return false;
-        if (Tools.getTotalDeviceMemory(context) <= 4096) return false;
-        DisplayMetrics metrics = context.getResources().getDisplayMetrics();
-        if (Math.min(metrics.widthPixels, metrics.heightPixels) < 1080) return false;
-        if (Runtime.getRuntime().availableProcessors() <= 4) return false;
-        if (hasAllCoreSameFreq()) return false;
-        return true;
-    }
-
-    private static boolean hasAllCoreSameFreq() {
-        int coreCount = Runtime.getRuntime().availableProcessors();
-        try {
-            String freq0 = Tools.read("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq");
-            String freqX = Tools.read("/sys/devices/system/cpu/cpu" + (coreCount - 1) + "/cpufreq/cpuinfo_max_freq");
-            if(freq0.equals(freqX)) return true;
-        } catch (IOException e) {
-            Log.e("LauncherPreferences", "Failed to read CPU frequencies", e);
-        }
-        return false;
-    }
-
-    /** Check if the device has a display cutout */
-    public static boolean hasNotch(Activity activity) {
-        if (Build.VERSION.SDK_INT < P) return false;
-        try {
-            final Rect cutout;
-            if(SDK_INT >= Build.VERSION_CODES.S){
-                cutout = activity.getWindowManager().getCurrentWindowMetrics().getWindowInsets().getDisplayCutout().getBoundingRects().get(0);
-            } else {
-                cutout = activity.getWindow().getDecorView().getRootWindowInsets().getDisplayCutout().getBoundingRects().get(0);
-            }
-            return cutout.width() != 0 || cutout.height() != 0;
-        }catch (Exception e){
-            Log.i("NOTCH DETECTION", "No notch detected, or the device if in split screen mode");
-            return false;
-        }
-    }
-
-    public static boolean hasVulkanDrivers() {
-        return GpuUtils.getGlInfo().isAdreno();
-    }
-}
+      - name: Upload Ansh Client Launcher APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ansh-Client-Launcher-v3-APK
+          path: out/Ansh-Client-Launcher-v3.apk
