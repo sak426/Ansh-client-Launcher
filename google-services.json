@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "461218934592",
+    "project_id": "anshclientlauncher",
+    "storage_bucket": "anshclientlauncher.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:461218934592:android:5a324d05b83dcff70fd4a5",
+        "android_client_info": {
+          "package_name": "com.ansh.client"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCx4yIAfQXuEUnf9jMVzXfuX_gHiEAr3MA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
