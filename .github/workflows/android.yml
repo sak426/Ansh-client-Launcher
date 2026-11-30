@@ -281,8 +281,8 @@ jobs:
                   list.addView(ld);
                   new Thread(() -> {
                       try {
-                          String url = "https://api.modrinth.com/v2/search?limit=15&query=" + URLEncoder.encode(q, "UTF-8")
-                              + "&facets=" + URLEncoder.encode("[[\"project_type:" + type + "\"]]", "UTF-8");
+                          String fParam = "%5B%5B%22project_type%3A" + type + "%22%5D%5D";
+                          String url = "https://api.modrinth.com/v2/search?limit=15&query=" + URLEncoder.encode(q, "UTF-8") + "&facets=" + fParam;
                           JSONArray hits = new JSONObject(httpGet(url)).getJSONArray("hits");
                           act.runOnUiThread(() -> {
                               list.removeAllViews();
