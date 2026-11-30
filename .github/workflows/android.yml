@@ -42,7 +42,7 @@ jobs:
       - name: Install Pillow for Logo
         run: python3 -m pip install -q pillow
 
-      - name: Apply Ansh Client Launcher v5 Setup
+      - name: Apply Ansh Client Launcher v6 Setup
         shell: python3 {0}
         run: |
           import glob, os, re, subprocess
@@ -358,12 +358,191 @@ jobs:
           '''
           open("app_mojo/src/main/java/git/artdeell/mojo/AnshModrinthStore.java", "w", encoding="utf-8").write(store_java)
 
+          # 8. Mandatory Login Gate + Firebase Remote Admin Panel (Admin email: no password required)
+          auth_java = '''package git.artdeell.mojo;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.net.Uri;
+          import android.view.ViewGroup;
+          import android.widget.*;
+          import androidx.appcompat.app.AlertDialog;
+          import org.json.*;
+          import java.io.*;
+          import java.net.*;
+
+          public class AnshFirebaseGate {
+              private static final String ADMIN_EMAIL = "sakharepurva83@gmail.com";
+              private static final String DB_URL = "https://anshclientlauncher-default-rtdb.asia-south1.firebasedatabase.app";
+              private static final String PREF_NAME = "ansh_auth_session";
+
+              public static void enforce(Activity act) {
+                  SharedPreferences sp = act.getSharedPreferences(PREF_NAME, Activity.MODE_PRIVATE);
+                  String loggedEmail = sp.getString("email", "").trim().toLowerCase();
+                  if (loggedEmail.isEmpty()) {
+                      showLoginDialog(act, sp);
+                  } else {
+                      checkRemoteAdmin(act, sp, loggedEmail);
+                  }
+              }
+
+              private static void showLoginDialog(Activity act, SharedPreferences sp) {
+                  LinearLayout box = new LinearLayout(act);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setBackgroundColor(Color.parseColor("#0B0B0D"));
+                  box.setPadding(28, 24, 28, 24);
+
+                  TextView title = new TextView(act);
+                  title.setText("ANSH CLIENT - LOGIN");
+                  title.setTextColor(Color.parseColor("#EAB308"));
+                  title.setTypeface(null, Typeface.BOLD);
+                  title.setTextSize(17);
+                  box.addView(title);
+
+                  TextView sub = new TextView(act);
+                  sub.setText("Admin email (" + ADMIN_EMAIL + ") requires no password.");
+                  sub.setTextColor(Color.LTGRAY);
+                  sub.setTextSize(11);
+                  sub.setPadding(0, 6, 0, 14);
+                  box.addView(sub);
+
+                  EditText etEmail = new EditText(act);
+                  etEmail.setHint("Email address");
+                  etEmail.setHintTextColor(Color.GRAY);
+                  etEmail.setTextColor(Color.WHITE);
+                  etEmail.setBackgroundColor(Color.parseColor("#141418"));
+                  etEmail.setPadding(16, 12, 16, 12);
+                  box.addView(etEmail);
+
+                  EditText etPass = new EditText(act);
+                  etPass.setHint("Password (optional for Admin)");
+                  etPass.setHintTextColor(Color.GRAY);
+                  etPass.setTextColor(Color.WHITE);
+                  etPass.setBackgroundColor(Color.parseColor("#141418"));
+                  etPass.setPadding(16, 12, 16, 12);
+                  LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  plp.setMargins(0, 12, 0, 0);
+                  etPass.setLayoutParams(plp);
+                  box.addView(etPass);
+
+                  AlertDialog dlg = new AlertDialog.Builder(act)
+                      .setView(box)
+                      .setCancelable(false)
+                      .setPositiveButton("Continue", null)
+                      .setNegativeButton("Exit", (d, w) -> act.finishAffinity())
+                      .create();
+
+                  dlg.setOnShowListener(dialog -> {
+                      Button bOk = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
+                      bOk.setTextColor(Color.parseColor("#EAB308"));
+                      bOk.setOnClickListener(v -> {
+                          String email = etEmail.getText().toString().trim().toLowerCase();
+                          String pass = etPass.getText().toString();
+                          if (email.isEmpty() || !email.contains("@")) {
+                              Toast.makeText(act, "Enter a valid email", Toast.LENGTH_SHORT).show();
+                              return;
+                          }
+                          if (!email.equals(ADMIN_EMAIL) && pass.length() < 4) {
+                              Toast.makeText(act, "Enter password (min 4 chars)", Toast.LENGTH_SHORT).show();
+                              return;
+                          }
+                          sp.edit().putString("email", email).apply();
+                          dlg.dismiss();
+                          checkRemoteAdmin(act, sp, email);
+                      });
+                  });
+                  dlg.show();
+              }
+
+              private static void checkRemoteAdmin(Activity act, SharedPreferences sp, String email) {
+                  new Thread(() -> {
+                      try {
+                          URL u = new URL(DB_URL + "/ansh_admin.json");
+                          HttpURLConnection c = (HttpURLConnection) u.openConnection();
+                          c.setRequestProperty("User-Agent", "AnshClientLauncher/1.0");
+                          c.setConnectTimeout(6000);
+                          c.setReadTimeout(6000);
+                          if (c.getResponseCode() != 200) return;
+                          BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream()));
+                          StringBuilder sb = new StringBuilder();
+                          String line;
+                          while ((line = br.readLine()) != null) sb.append(line);
+                          br.close();
+                          String raw = sb.toString().trim();
+                          if (raw.isEmpty() || raw.equals("null")) return;
+                          JSONObject cfg = new JSONObject(raw);
+                          boolean maintenance = cfg.optBoolean("maintenance", false);
+                          boolean forceUpdate = cfg.optBoolean("force_update", false);
+                          String updateUrl = cfg.optString("update_url", "");
+                          boolean noticeEnabled = cfg.optBoolean("notice_enabled", false);
+                          String noticeText = cfg.optString("notice_text", "");
+                          String bannedRaw = cfg.optString("banned_emails", "").toLowerCase();
+                          boolean isAdmin = email.equals(ADMIN_EMAIL);
+                          boolean isBanned = !isAdmin && !bannedRaw.isEmpty() && bannedRaw.contains(email);
+
+                          act.runOnUiThread(() -> {
+                              if (isBanned) {
+                                  new AlertDialog.Builder(act)
+                                      .setTitle("Access Blocked")
+                                      .setMessage("This account has been blocked by Admin.")
+                                      .setCancelable(false)
+                                      .setPositiveButton("Switch Account", (d, w) -> {
+                                          sp.edit().remove("email").apply();
+                                          showLoginDialog(act, sp);
+                                      })
+                                      .setNegativeButton("Exit", (d, w) -> act.finishAffinity())
+                                      .show();
+                                  return;
+                              }
+                              if (maintenance && !isAdmin) {
+                                  new AlertDialog.Builder(act)
+                                      .setTitle("Maintenance Mode")
+                                      .setMessage("Ansh Client Launcher is under maintenance. Please try again later.")
+                                      .setCancelable(false)
+                                      .setPositiveButton("Exit", (d, w) -> act.finishAffinity())
+                                      .show();
+                                  return;
+                              }
+                              if (forceUpdate && !isAdmin) {
+                                  new AlertDialog.Builder(act)
+                                      .setTitle("Update Required")
+                                      .setMessage("A new launcher update is required to continue.")
+                                      .setCancelable(false)
+                                      .setPositiveButton("Update", (d, w) -> {
+                                          if (!updateUrl.isEmpty()) {
+                                              act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(updateUrl)));
+                                          }
+                                      })
+                                      .setNegativeButton("Exit", (d, w) -> act.finishAffinity())
+                                      .show();
+                                  return;
+                              }
+                              if (noticeEnabled && !noticeText.isEmpty()) {
+                                  new AlertDialog.Builder(act)
+                                      .setTitle("Admin Notice")
+                                      .setMessage(noticeText)
+                                      .setPositiveButton("OK", null)
+                                      .show();
+                              }
+                          });
+                      } catch (Exception ignored) {}
+                  }).start();
+              }
+          }
+          '''
+          open("app_mojo/src/main/java/git/artdeell/mojo/AnshFirebaseGate.java", "w", encoding="utf-8").write(auth_java)
+
           act_p = "app_mojo/src/main/java/git/artdeell/mojo/LauncherActivity.java"
           act_t = open(act_p, encoding="utf-8").read()
           if "AnshModrinthStore.attachButton" not in act_t:
               act_t = act_t.replace("bindViews();", "bindViews();\n        AnshModrinthStore.attachButton(this);")
-              open(act_p, "w", encoding="utf-8").write(act_t)
-          print("Added Built-in Modrinth Store!")
+          if "AnshFirebaseGate.enforce" not in act_t:
+              act_t = act_t.replace("bindViews();", "bindViews();\n        AnshFirebaseGate.enforce(this);")
+          open(act_p, "w", encoding="utf-8").write(act_t)
+          print("Applied v6: Modrinth Store + Mandatory Login + Remote Admin!")
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -379,10 +558,10 @@ jobs:
         run: |
           mkdir -p out
           gradle :app_mojo:assembleFullDebug
-          mv app_mojo/build/outputs/apk/full/debug/app_mojo-full-debug.apk out/Ansh-Client-Launcher-v5.apk
+          mv app_mojo/build/outputs/apk/full/debug/app_mojo-full-debug.apk out/Ansh-Client-Launcher-v6.apk
 
       - name: Upload Ansh Client Launcher APK
         uses: actions/upload-artifact@v4
         with:
-          name: Ansh-Client-Launcher-v5-APK
-          path: out/Ansh-Client-Launcher-v5.apk
+          name: Ansh-Client-Launcher-v6-APK
+          path: out/Ansh-Client-Launcher-v6.apk
